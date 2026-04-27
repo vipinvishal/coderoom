@@ -1,0 +1,24 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body, #root {
+  height: 100%;
+  width: 100%;
+}
+
+@keyframes logoGlowA {
+  0%, 100% { opacity: 0.55; transform: scale(2.1); }
+  50%       { opacity: 1;    transform: scale(2.4); }
+}
+
+@keyframes logoGlowB {
+  0%, 100% { opacity: 0.3;  transform: scale(1.9); }
+  50%       { opacity: 0.7;  transform: scale(1.6); }
+}

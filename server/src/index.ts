@@ -161,6 +161,12 @@ io.on('connection', (socket) => {
   });
 });
 
+// ─── Health Check ─────────────────────────────────────────────────────────────
+
+app.get('/health', (_req, res) => {
+  res.json({ status: 'ok', rooms: rooms.size });
+});
+
 // ─── Static Files (Production) ────────────────────────────────────────────────
 
 if (process.env.NODE_ENV === 'production') {
@@ -170,12 +176,6 @@ if (process.env.NODE_ENV === 'production') {
     res.sendFile(path.join(clientDist, 'index.html'));
   });
 }
-
-// ─── Health Check ─────────────────────────────────────────────────────────────
-
-app.get('/health', (_req, res) => {
-  res.json({ status: 'ok', rooms: rooms.size });
-});
 
 // ─── Code Execution ───────────────────────────────────────────────────────────
 

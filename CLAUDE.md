@@ -143,7 +143,8 @@ npm run test
 | HTTP server | Express | 4+ |
 | WebSocket (server) | Socket.io | 4+ |
 | Container | Docker | multi-stage |
-| Cloud | AWS ECS + Fargate + ECR + ALB | latest |
+| Cloud | Render (Docker, free tier) | latest |
+| Auth | Supabase (email + password) | latest |
 
 ---
 
@@ -164,6 +165,15 @@ The Docker multi-stage build needs access to both client and server source at bu
 
 ### Single container
 The Express server serves the built React app as static files in production. There is no separate nginx. This keeps the deployment simple for an MVP.
+
+### Per-user undo with Y.UndoManager
+Monaco Editor's built-in undo history is global — Ctrl+Z would undo a teammate's change. We override Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z with `Y.UndoManager`, which only tracks operations from the local client origin. Remote changes are never in the local undo stack.
+
+### Cursor awareness + named selections
+`onDidChangeCursorSelection` fires on click, arrow keys, and typing — so cursor positions are always up to date. The `cursor-move` event carries an optional `selection` range; the receiving client renders a coloured highlight decoration over the selected text using `createDecorationsCollection`. Labels (floating name badges) use Monaco `IContentWidget`.
+
+### Snapshot API
+Snapshots are stored in-memory on the server (`RoomState.snapshots`, max 20 per room). They are lost when the server restarts. Routes: `GET /api/rooms/:roomId/snapshots`, `POST /api/rooms/:roomId/snapshots`. Restoring a snapshot is a Yjs transaction that replaces the full `YText` content and updates the `meta.language` map entry — all collaborators see it immediately.
 
 ---
 
@@ -208,6 +218,8 @@ This is the canonical list of all Socket.io events. Do not add new events withou
 | `join-room` | `{ roomId: string, username: string }` | User joins a collaborative room |
 | `ydoc-update` | `{ roomId: string, update: ArrayBuffer }` | Yjs document update to broadcast |
 | `leave-room` | `{ roomId: string }` | Explicit room leave (optional, disconnect handles this too) |
+| `cursor-move` | `{ roomId, line, column, selection }` | Cursor position + optional selection range |
+| `heartbeat` | `{ roomId: string }` | Keeps user's "last seen" fresh when idle |
 
 ### Server → Client
 
@@ -218,6 +230,8 @@ This is the canonical list of all Socket.io events. Do not add new events withou
 | `user-left` | `{ id: string }` | A user disconnected |
 | `ydoc-update` | `ArrayBuffer` | A Yjs update from another client |
 | `sync-state` | `ArrayBuffer` | Full Y.Doc state for late-joining clients |
+| `cursor-move` | `{ socketId, username, color, line, column, selection }` | Another user's cursor + selection |
+| `user-activity` | `{ socketId: string }` | Heartbeat relay for inactivity indicator |
 | `error` | `{ message: string }` | Server-side error |
 
 ---
@@ -235,9 +249,18 @@ export interface RoomUser {
   color: string;       // Hex color assigned by server, e.g. "#FF6B6B"
 }
 
+export interface Snapshot {
+  id: string;
+  content: string;
+  language: string;
+  savedBy: string;
+  savedAt: number;   // Unix ms timestamp
+}
+
 export interface RoomState {
   users: Map<string, RoomUser>;
   ydoc: import('yjs').Doc;
+  snapshots: Snapshot[];  // in-memory, max 20 per room, lost on server restart
 }
 
 export interface JoinRoomPayload {

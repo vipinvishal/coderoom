@@ -28,9 +28,18 @@ interface RoomUser {
   color: string;
 }
 
+interface Snapshot {
+  id: string;
+  content: string;
+  language: string;
+  savedBy: string;
+  savedAt: number;
+}
+
 interface RoomState {
   users: Map<string, RoomUser>;
   ydoc: Y.Doc;
+  snapshots: Snapshot[];
 }
 
 // ─── State ────────────────────────────────────────────────────────────────────
@@ -55,6 +64,7 @@ function getOrCreateRoom(roomId: string): RoomState {
     rooms.set(roomId, {
       users: new Map(),
       ydoc: new Y.Doc(),
+      snapshots: [],
     });
   }
   return rooms.get(roomId)!;
@@ -108,12 +118,17 @@ io.on('connection', (socket) => {
     socket.to(roomId).emit('user-joined', user);
   });
 
-  socket.on('cursor-move', ({ roomId, line, column }: { roomId: string; line: number; column: number }) => {
+  socket.on('cursor-move', ({ roomId, line, column, selection }: {
+    roomId: string; line: number; column: number;
+    selection: { startLine: number; startCol: number; endLine: number; endCol: number } | null;
+  }) => {
     const room = rooms.get(roomId);
     if (!room) return;
     const user = room.users.get(socket.id);
     if (!user) return;
-    socket.to(roomId).emit('cursor-move', { socketId: socket.id, username: user.username, color: user.color, line, column });
+    socket.to(roomId).emit('cursor-move', {
+      socketId: socket.id, username: user.username, color: user.color, line, column, selection,
+    });
   });
 
   socket.on('ydoc-update', ({ roomId, update }: { roomId: string; update: ArrayBuffer }) => {
@@ -159,6 +174,27 @@ io.on('connection', (socket) => {
     io.to(currentRoomId).emit('room-users', Array.from(room.users.values()));
     cleanupRoom(currentRoomId);
   });
+});
+
+// ─── Snapshots ────────────────────────────────────────────────────────────────
+
+app.get('/api/rooms/:roomId/snapshots', (req, res) => {
+  const room = rooms.get(req.params.roomId);
+  res.json(room ? room.snapshots : []);
+});
+
+app.post('/api/rooms/:roomId/snapshots', (req, res) => {
+  const room = rooms.get(req.params.roomId);
+  if (!room) { res.status(404).json({ error: 'Room not found' }); return; }
+  const { content, language, savedBy } = req.body as { content: string; language: string; savedBy: string };
+  const snap: Snapshot = {
+    id: Math.random().toString(36).substring(2, 8),
+    content, language, savedBy,
+    savedAt: Date.now(),
+  };
+  room.snapshots.unshift(snap);
+  if (room.snapshots.length > 20) room.snapshots.pop();
+  res.json(snap);
 });
 
 // ─── Health Check ─────────────────────────────────────────────────────────────

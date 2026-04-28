@@ -14,19 +14,41 @@ interface EditorProps {
   initialLanguage: string;
 }
 
-// ── Remote cursor helpers ─────────────────────────────────────────────────────
-
-function injectCursorBarCSS(socketId: string, color: string): void {
-  const id = `rcs-${socketId}`;
-  if (document.getElementById(id)) return;
-  const el = document.createElement('style');
-  el.id = id;
-  el.textContent = `.rc-bar-${socketId}{border-left:2px solid ${color};margin-left:-1px}`;
-  document.head.appendChild(el);
+interface Snapshot {
+  id: string;
+  content: string;
+  language: string;
+  savedBy: string;
+  savedAt: number;
 }
 
-function removeCursorBarCSS(socketId: string): void {
+type Selection = { startLine: number; startCol: number; endLine: number; endCol: number } | null;
+
+// ── Remote cursor / selection helpers ─────────────────────────────────────────
+
+function injectCursorCSS(socketId: string, color: string): void {
+  const barId = `rcs-${socketId}`;
+  if (!document.getElementById(barId)) {
+    const el = document.createElement('style');
+    el.id = barId;
+    el.textContent = `.rc-bar-${socketId}{border-left:2px solid ${color};margin-left:-1px}`;
+    document.head.appendChild(el);
+  }
+  const selId = `rss-${socketId}`;
+  if (!document.getElementById(selId)) {
+    const r = parseInt(color.slice(1, 3), 16);
+    const g = parseInt(color.slice(3, 5), 16);
+    const b = parseInt(color.slice(5, 7), 16);
+    const el = document.createElement('style');
+    el.id = selId;
+    el.textContent = `.rs-sel-${socketId}{background:rgba(${r},${g},${b},0.25)!important}`;
+    document.head.appendChild(el);
+  }
+}
+
+function removeCursorCSS(socketId: string): void {
   document.getElementById(`rcs-${socketId}`)?.remove();
+  document.getElementById(`rss-${socketId}`)?.remove();
 }
 
 class CursorLabel {
@@ -57,9 +79,7 @@ class CursorLabel {
       preference: [1 as MonacoEditorType.ContentWidgetPositionPreference, 2 as MonacoEditorType.ContentWidgetPositionPreference],
     };
   }
-  moveTo(line: number, col: number): void {
-    this.pos = { lineNumber: line, column: col };
-  }
+  moveTo(line: number, col: number): void { this.pos = { lineNumber: line, column: col }; }
 }
 
 // ── Theme ─────────────────────────────────────────────────────────────────────
@@ -105,10 +125,8 @@ function defineCollabTheme(monaco: typeof import('monaco-editor')) {
 
 interface OutputLine { text: string; kind: 'log' | 'error' | 'warn' }
 
-// Languages with no meaningful "run" action
 const NOT_EXECUTABLE = new Set(['html', 'css', 'json', 'markdown']);
 
-// Client-side JS execution (instant, no network)
 function execJS(code: string): OutputLine[] {
   const lines: OutputLine[] = [];
   const orig = { log: console.log, error: console.error, warn: console.warn };
@@ -128,7 +146,6 @@ function execJS(code: string): OutputLine[] {
   return lines;
 }
 
-// Server-side execution via our own /api/execute endpoint
 async function execRemote(language: string, code: string): Promise<OutputLine[]> {
   const res = await fetch('/api/execute', {
     method: 'POST',
@@ -136,10 +153,8 @@ async function execRemote(language: string, code: string): Promise<OutputLine[]>
     body: JSON.stringify({ language, code }),
   });
   if (!res.ok) throw new Error(`Server error: HTTP ${res.status}`);
-
   const { stdout, stderr } = await res.json() as { stdout: string; stderr: string; exitCode: number };
   const lines: OutputLine[] = [];
-
   if (stdout) stdout.split('\n').forEach(l => lines.push({ text: l, kind: 'log' }));
   if (stderr) stderr.trimEnd().split('\n').forEach(l => { if (l) lines.push({ text: l, kind: 'error' }); });
   if (lines.length === 0) lines.push({ text: '(no output)', kind: 'log' });
@@ -149,20 +164,24 @@ async function execRemote(language: string, code: string): Promise<OutputLine[]>
 // ── Component ─────────────────────────────────────────────────────────────────
 
 type DecCollection = ReturnType<MonacoEditorType.IStandaloneCodeEditor['createDecorationsCollection']>;
-interface RemoteCursor { bar: DecCollection; label: CursorLabel; hideTimer: ReturnType<typeof setTimeout> | null }
+interface RemoteCursor { bar: DecCollection; sel: DecCollection; label: CursorLabel; hideTimer: ReturnType<typeof setTimeout> | null }
 
-export default function Editor({ socket, roomId, username: _username, userColor: _userColor, initialLanguage }: EditorProps) {
+export default function Editor({ socket, roomId, username, userColor: _userColor, initialLanguage }: EditorProps) {
   const ydocRef             = useRef<Y.Doc | null>(null);
   const bindingRef          = useRef<MonacoBinding | null>(null);
   const editorRef           = useRef<MonacoEditorType.IStandaloneCodeEditor | null>(null);
   const monacoRef           = useRef<typeof import('monaco-editor') | null>(null);
   const remoteCursorsRef    = useRef<Map<string, RemoteCursor>>(new Map());
+  const undoManagerRef      = useRef<Y.UndoManager | null>(null);
   const isApplyingRemoteRef = useRef(false);
   const metaUnobserveRef    = useRef<(() => void) | null>(null);
 
   const [language,    setLanguage]    = useState(initialLanguage);
   const [outputLines, setOutputLines] = useState<OutputLine[]>([]);
   const [isRunning,   setIsRunning]   = useState(false);
+  const [snapshots,   setSnapshots]   = useState<Snapshot[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+  const [savingSnap,  setSavingSnap]  = useState(false);
 
   if (!ydocRef.current) {
     ydocRef.current = new Y.Doc();
@@ -170,21 +189,36 @@ export default function Editor({ socket, roomId, username: _username, userColor:
 
   // ── Remote cursor management ──────────────────────────────────────────────
 
-  function updateRemoteCursor(socketId: string, color: string, username: string, line: number, col: number): void {
+  function updateRemoteCursor(
+    socketId: string, color: string, name: string,
+    line: number, col: number, selection: Selection,
+  ): void {
     const ed = editorRef.current;
     const mc = monacoRef.current;
     if (!ed || !mc) return;
 
-    injectCursorBarCSS(socketId, color);
-    const range = new mc.Range(line, col, line, col + 1);
-    const decOptions = {
+    injectCursorCSS(socketId, color);
+
+    const cursorRange = new mc.Range(line, col, line, col + 1);
+    const barOpts = {
       className: `rc-bar-${socketId}`,
       stickiness: mc.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
     };
 
+    const hasSelection = selection &&
+      (selection.startLine !== selection.endLine || selection.startCol !== selection.endCol);
+    const selDecorations = hasSelection ? [{
+      range: new mc.Range(selection.startLine, selection.startCol, selection.endLine, selection.endCol),
+      options: {
+        className: `rs-sel-${socketId}`,
+        stickiness: mc.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+      },
+    }] : [];
+
     const existing = remoteCursorsRef.current.get(socketId);
     if (existing) {
-      existing.bar.set([{ range, options: decOptions }]);
+      existing.bar.set([{ range: cursorRange, options: barOpts }]);
+      existing.sel.set(selDecorations);
       existing.label.moveTo(line, col);
       ed.layoutContentWidget(existing.label as unknown as MonacoEditorType.IContentWidget);
       existing.label.dom.style.display = 'inline-block';
@@ -192,16 +226,19 @@ export default function Editor({ socket, roomId, username: _username, userColor:
       existing.hideTimer = setTimeout(() => {
         existing.label.dom.style.display = 'none';
         existing.bar.clear();
+        existing.sel.clear();
         existing.hideTimer = null;
       }, 3000);
     } else {
-      const bar   = ed.createDecorationsCollection([{ range, options: decOptions }]);
-      const label = new CursorLabel(socketId, username, color, line, col);
+      const bar   = ed.createDecorationsCollection([{ range: cursorRange, options: barOpts }]);
+      const sel   = ed.createDecorationsCollection(selDecorations);
+      const label = new CursorLabel(socketId, name, color, line, col);
       ed.addContentWidget(label as unknown as MonacoEditorType.IContentWidget);
-      const cursor: RemoteCursor = { bar, label, hideTimer: null };
+      const cursor: RemoteCursor = { bar, sel, label, hideTimer: null };
       cursor.hideTimer = setTimeout(() => {
         cursor.label.dom.style.display = 'none';
         cursor.bar.clear();
+        cursor.sel.clear();
         cursor.hideTimer = null;
       }, 3000);
       remoteCursorsRef.current.set(socketId, cursor);
@@ -214,10 +251,11 @@ export default function Editor({ socket, roomId, username: _username, userColor:
     if (existing) {
       if (existing.hideTimer) clearTimeout(existing.hideTimer);
       try { existing.bar.clear(); } catch (_) { /* ignore */ }
+      try { existing.sel.clear(); } catch (_) { /* ignore */ }
       if (ed) try { ed.removeContentWidget(existing.label as unknown as MonacoEditorType.IContentWidget); } catch (_) { /* ignore */ }
     }
     remoteCursorsRef.current.delete(socketId);
-    removeCursorBarCSS(socketId);
+    removeCursorCSS(socketId);
   }
 
   // ── Yjs ↔ Socket.io sync ──────────────────────────────────────────────────
@@ -240,9 +278,10 @@ export default function Editor({ socket, roomId, username: _username, userColor:
       if (origin === 'remote') return;
       socket.emit('ydoc-update', { roomId, update });
     };
-    const onCursorMove = ({ socketId, username, color, line, column }: {
-      socketId: string; username: string; color: string; line: number; column: number;
-    }) => updateRemoteCursor(socketId, color, username, line, column);
+    const onCursorMove = ({ socketId, username: name, color, line, column, selection }: {
+      socketId: string; username: string; color: string;
+      line: number; column: number; selection: Selection;
+    }) => updateRemoteCursor(socketId, color, name, line, column, selection);
     const onUserLeft = ({ id }: { id: string }) => removeRemoteCursor(id);
 
     socket.on('ydoc-update', onYdocUpdate);
@@ -265,14 +304,16 @@ export default function Editor({ socket, roomId, username: _username, userColor:
   useEffect(() => {
     return () => {
       metaUnobserveRef.current?.();
+      undoManagerRef.current?.destroy();
       const ed = editorRef.current;
-      remoteCursorsRef.current.forEach(({ bar, label, hideTimer }) => {
+      remoteCursorsRef.current.forEach(({ bar, sel, label, hideTimer }) => {
         if (hideTimer) clearTimeout(hideTimer);
         try { bar.clear(); } catch (_) { /* ignore */ }
+        try { sel.clear(); } catch (_) { /* ignore */ }
         if (ed) try { ed.removeContentWidget(label as unknown as MonacoEditorType.IContentWidget); } catch (_) { /* ignore */ }
       });
       remoteCursorsRef.current.clear();
-      document.querySelectorAll('[id^="rcs-"]').forEach(el => el.remove());
+      document.querySelectorAll('[id^="rcs-"],[id^="rss-"]').forEach(el => el.remove());
       try { bindingRef.current?.destroy(); } catch (_) { /* ignore */ }
       try { ydocRef.current?.destroy(); } catch (_) { /* ignore */ }
       bindingRef.current = null;
@@ -288,7 +329,7 @@ export default function Editor({ socket, roomId, username: _username, userColor:
 
   function handleEditorDidMount(
     editor: MonacoEditorType.IStandaloneCodeEditor,
-    _monaco: typeof import('monaco-editor')
+    _monaco: typeof import('monaco-editor'),
   ) {
     editorRef.current = editor;
     monacoRef.current = _monaco;
@@ -300,10 +341,17 @@ export default function Editor({ socket, roomId, username: _username, userColor:
     if (!model) { console.error('[Editor] Monaco model not ready'); return; }
 
     bindingRef.current = new MonacoBinding(yText, model, new Set([editor]));
+
+    // Per-user undo — only undoes this client's own changes, not teammates'
+    const undoManager = new Y.UndoManager(yText);
+    undoManagerRef.current = undoManager;
+    editor.addCommand(_monaco.KeyMod.CtrlCmd | _monaco.KeyCode.KeyZ, () => undoManager.undo());
+    editor.addCommand(_monaco.KeyMod.CtrlCmd | _monaco.KeyCode.KeyY, () => undoManager.redo());
+    editor.addCommand(_monaco.KeyMod.CtrlCmd | _monaco.KeyMod.Shift | _monaco.KeyCode.KeyZ, () => undoManager.redo());
+
     editor.focus();
 
-    // Existing room: use room's language. New room: use what user selected on join screen.
-    const roomLang = meta.get('language');
+    const roomLang   = meta.get('language');
     const activeLang = roomLang ?? initialLanguage;
     setLanguage(activeLang);
 
@@ -312,12 +360,10 @@ export default function Editor({ socket, roomId, username: _username, userColor:
       yText.insert(0, SAMPLE_CODES[activeLang] ?? SAMPLE_CODES[DEFAULT_LANG]);
     }
 
-    // Sync language changes from any user in the room
     const syncLanguage = () => {
       const lang = meta.get('language') ?? DEFAULT_LANG;
       setLanguage(lang);
       if (isApplyingRemoteRef.current) return;
-      // Local language change — replace content if it's still a default sample
       const current = yText.toString();
       if (current.trim() === '' || SAMPLE_VALUES.has(current)) {
         yText.delete(0, yText.length);
@@ -327,17 +373,35 @@ export default function Editor({ socket, roomId, username: _username, userColor:
     meta.observe(syncLanguage);
     metaUnobserveRef.current = () => meta.unobserve(syncLanguage);
 
-    // Emit cursor-move only for LOCAL edits (isApplyingRemoteRef guards against Yjs remote updates)
+    // Broadcast cursor + selection on every cursor/selection change (click, arrow keys, typing)
     let lastEmit = 0;
-    editor.onDidChangeModelContent(() => {
+    editor.onDidChangeCursorSelection((e) => {
       if (isApplyingRemoteRef.current) return;
       const pos = editor.getPosition();
       if (!pos) return;
       const now = Date.now();
       if (now - lastEmit < 50) return;
       lastEmit = now;
-      socket.emit('cursor-move', { roomId, line: pos.lineNumber, column: pos.column });
+      const sel = e.selection;
+      const hasSelection = sel.startLineNumber !== sel.endLineNumber || sel.startColumn !== sel.endColumn;
+      socket.emit('cursor-move', {
+        roomId,
+        line:   pos.lineNumber,
+        column: pos.column,
+        selection: hasSelection ? {
+          startLine: sel.startLineNumber,
+          startCol:  sel.startColumn,
+          endLine:   sel.endLineNumber,
+          endCol:    sel.endColumn,
+        } : null,
+      });
     });
+
+    // Load existing snapshots for this room
+    fetch(`/api/rooms/${roomId}/snapshots`)
+      .then(r => r.json())
+      .then((data: Snapshot[]) => setSnapshots(data))
+      .catch(() => {});
   }
 
   // ── Language selector ─────────────────────────────────────────────────────
@@ -348,25 +412,51 @@ export default function Editor({ socket, roomId, username: _username, userColor:
     ydoc.getMap<string>('meta').set('language', newLang);
   }
 
+  // ── Snapshots ─────────────────────────────────────────────────────────────
+
+  async function handleSaveSnapshot() {
+    const content = editorRef.current?.getValue() ?? '';
+    setSavingSnap(true);
+    try {
+      const res  = await fetch(`/api/rooms/${roomId}/snapshots`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content, language, savedBy: username }),
+      });
+      const snap: Snapshot = await res.json();
+      setSnapshots(prev => [snap, ...prev]);
+    } catch (_) { /* ignore */ }
+    setSavingSnap(false);
+  }
+
+  function restoreSnapshot(snap: Snapshot) {
+    const ydoc = ydocRef.current;
+    if (!ydoc) return;
+    const yText = ydoc.getText('monaco');
+    ydoc.transact(() => {
+      yText.delete(0, yText.length);
+      yText.insert(0, snap.content);
+      ydoc.getMap<string>('meta').set('language', snap.language);
+    });
+    setShowHistory(false);
+  }
+
   // ── Run handler ───────────────────────────────────────────────────────────
 
   async function handleRun() {
     const code = editorRef.current?.getValue() ?? '';
     setIsRunning(true);
     setOutputLines([]);
-
     try {
       if (language === 'javascript') {
         setOutputLines(execJS(code));
         return;
       }
-
       if (NOT_EXECUTABLE.has(language)) {
         const label = LANGUAGES.find(l => l.id === language)?.label ?? language;
         setOutputLines([{ text: `${label} is not a runnable language.`, kind: 'warn' }]);
         return;
       }
-
       setOutputLines(await execRemote(language, code));
     } catch (e) {
       setOutputLines([{ text: `Execution failed: ${String(e)}`, kind: 'error' }]);
@@ -381,20 +471,16 @@ export default function Editor({ socket, roomId, username: _username, userColor:
     <div className="flex flex-col h-full w-full">
       {/* Toolbar */}
       <div className="h-[40px] shrink-0 flex items-center gap-2 px-3 bg-panel-bg border-b border-[#2e2e2e]">
-        {/* Language selector */}
         <select
           value={language}
           onChange={e => handleLanguageChange(e.target.value)}
           className="bg-[#1a1a1a] text-text-secondary text-[12px] border border-[#2e2e2e] rounded px-2 py-1 focus:outline-none focus:border-accent cursor-pointer"
         >
           {LANGUAGES.map(l => (
-            <option key={l.id} value={l.id} className="bg-[#1a1a1a]">
-              {l.label}
-            </option>
+            <option key={l.id} value={l.id} className="bg-[#1a1a1a]">{l.label}</option>
           ))}
         </select>
 
-        {/* Run button — always visible; non-JS shows explanation in output */}
         <button
           onClick={handleRun}
           disabled={isRunning}
@@ -412,7 +498,61 @@ export default function Editor({ socket, roomId, username: _username, userColor:
             Clear output
           </button>
         )}
+
+        {/* Snapshot controls */}
+        <div className="ml-auto flex items-center gap-1.5">
+          <button
+            onClick={handleSaveSnapshot}
+            disabled={savingSnap}
+            title="Save a snapshot of current code"
+            className="text-[11px] text-text-muted hover:text-text-secondary border border-[#2e2e2e] hover:border-[#444] rounded px-2 py-1 transition-colors duration-150 disabled:opacity-40"
+          >
+            {savingSnap ? 'Saving…' : '📸 Save'}
+          </button>
+          <button
+            onClick={() => setShowHistory(v => !v)}
+            title="View snapshot history"
+            className={`text-[11px] border rounded px-2 py-1 transition-colors duration-150 ${
+              showHistory
+                ? 'text-accent border-accent/50 bg-accent/10'
+                : 'text-text-muted hover:text-text-secondary border-[#2e2e2e] hover:border-[#444]'
+            }`}
+          >
+            🕐 History{snapshots.length > 0 ? ` (${snapshots.length})` : ''}
+          </button>
+        </div>
       </div>
+
+      {/* Snapshot history panel */}
+      {showHistory && (
+        <div className="shrink-0 bg-[#111] border-b border-[#2e2e2e] max-h-[200px] overflow-y-auto">
+          {snapshots.length === 0 ? (
+            <p className="text-text-muted text-[11px] px-4 py-3">
+              No snapshots yet. Click "📸 Save" to capture the current state.
+            </p>
+          ) : (
+            <div className="divide-y divide-[#1e1e1e]">
+              {snapshots.map(snap => (
+                <div key={snap.id} className="flex items-center justify-between px-4 py-2 hover:bg-white/[0.02]">
+                  <div className="min-w-0">
+                    <span className="text-text-secondary text-[11px] font-medium">{snap.savedBy}</span>
+                    <span className="text-text-muted text-[10px] ml-2">{snap.language}</span>
+                    <span className="text-text-muted text-[10px] ml-2">
+                      {new Date(snap.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => restoreSnapshot(snap)}
+                    className="ml-3 shrink-0 text-[10px] text-accent hover:text-accent-hover border border-accent/30 hover:border-accent/60 rounded px-2 py-0.5 transition-colors duration-150"
+                  >
+                    Restore
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Editor */}
       <div className="flex-1 overflow-hidden min-h-0">
@@ -445,14 +585,12 @@ export default function Editor({ socket, roomId, username: _username, userColor:
         />
       </div>
 
-      {/* Output panel — visible while running or when there is output */}
+      {/* Output panel */}
       {(isRunning || outputLines.length > 0) && (
         <div className="h-[180px] shrink-0 bg-[#0a0a0a] border-t border-[#2e2e2e] flex flex-col overflow-hidden">
           <div className="px-3 py-1.5 border-b border-[#1e1e1e] flex items-center gap-2 shrink-0">
             <span className="text-[10px] font-semibold uppercase tracking-widest text-text-muted">Output</span>
-            {isRunning && (
-              <span className="text-[10px] text-accent animate-pulse">running…</span>
-            )}
+            {isRunning && <span className="text-[10px] text-accent animate-pulse">running…</span>}
           </div>
           <div className="flex-1 overflow-y-auto px-3 py-2 space-y-0.5 font-mono text-[12px]">
             {isRunning && outputLines.length === 0 && (

@@ -34,6 +34,8 @@ interface Snapshot {
   language: string;
   savedBy: string;
   savedAt: number;
+  label: string;    // user-provided name; empty string for auto-saves
+  isAuto: boolean;  // true = auto-save, false = manual save
 }
 
 interface RoomState {
@@ -186,10 +188,12 @@ app.get('/api/rooms/:roomId/snapshots', (req, res) => {
 app.post('/api/rooms/:roomId/snapshots', (req, res) => {
   const room = rooms.get(req.params.roomId);
   if (!room) { res.status(404).json({ error: 'Room not found' }); return; }
-  const { content, language, savedBy } = req.body as { content: string; language: string; savedBy: string };
+  const { content, language, savedBy, label = '', isAuto = false } = req.body as {
+    content: string; language: string; savedBy: string; label: string; isAuto: boolean;
+  };
   const snap: Snapshot = {
     id: Math.random().toString(36).substring(2, 8),
-    content, language, savedBy,
+    content, language, savedBy, label, isAuto,
     savedAt: Date.now(),
   };
   room.snapshots.unshift(snap);

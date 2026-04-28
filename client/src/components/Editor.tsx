@@ -20,6 +20,8 @@ interface Snapshot {
   language: string;
   savedBy: string;
   savedAt: number;
+  label: string;
+  isAuto: boolean;
 }
 
 type Selection = { startLine: number; startCol: number; endLine: number; endCol: number } | null;
@@ -166,6 +168,8 @@ async function execRemote(language: string, code: string): Promise<OutputLine[]>
 type DecCollection = ReturnType<MonacoEditorType.IStandaloneCodeEditor['createDecorationsCollection']>;
 interface RemoteCursor { bar: DecCollection; sel: DecCollection; label: CursorLabel; hideTimer: ReturnType<typeof setTimeout> | null }
 
+const AUTO_SAVE_INTERVAL = 5 * 60 * 1000; // 5 minutes
+
 export default function Editor({ socket, roomId, username, userColor: _userColor, initialLanguage }: EditorProps) {
   const ydocRef             = useRef<Y.Doc | null>(null);
   const bindingRef          = useRef<MonacoBinding | null>(null);
@@ -175,17 +179,77 @@ export default function Editor({ socket, roomId, username, userColor: _userColor
   const undoManagerRef      = useRef<Y.UndoManager | null>(null);
   const isApplyingRemoteRef = useRef(false);
   const metaUnobserveRef    = useRef<(() => void) | null>(null);
+  // refs kept in sync for use inside the auto-save interval (avoids stale closures)
+  const languageRef         = useRef(initialLanguage);
+  const lastAutoContentRef  = useRef(''); // tracks content at last auto-save
 
-  const [language,    setLanguage]    = useState(initialLanguage);
-  const [outputLines, setOutputLines] = useState<OutputLine[]>([]);
-  const [isRunning,   setIsRunning]   = useState(false);
-  const [snapshots,   setSnapshots]   = useState<Snapshot[]>([]);
-  const [showHistory, setShowHistory] = useState(false);
-  const [savingSnap,  setSavingSnap]  = useState(false);
+  const [language,     setLanguage]     = useState(initialLanguage);
+  const [outputLines,  setOutputLines]  = useState<OutputLine[]>([]);
+  const [isRunning,    setIsRunning]    = useState(false);
+  const [snapshots,    setSnapshots]    = useState<Snapshot[]>([]);
+  const [showHistory,  setShowHistory]  = useState(false);
+  const [showSaveForm, setShowSaveForm] = useState(false);
+  const [saveLabel,    setSaveLabel]    = useState('');
+  const [savingSnap,   setSavingSnap]   = useState(false);
+  const [previewId,    setPreviewId]    = useState<string | null>(null);
+
+  // keep languageRef in sync with state
+  useEffect(() => { languageRef.current = language; }, [language]);
 
   if (!ydocRef.current) {
     ydocRef.current = new Y.Doc();
   }
+
+  // ── Snapshot API ──────────────────────────────────────────────────────────
+
+  async function saveSnapshot(label: string, isAuto: boolean) {
+    const content = editorRef.current?.getValue() ?? '';
+    if (!content.trim()) return;
+    setSavingSnap(true);
+    try {
+      const res  = await fetch(`/api/rooms/${roomId}/snapshots`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content, language: languageRef.current, savedBy: username, label, isAuto }),
+      });
+      const snap: Snapshot = await res.json();
+      setSnapshots(prev => [snap, ...prev]);
+      if (isAuto) lastAutoContentRef.current = content;
+    } catch (_) { /* ignore */ }
+    setSavingSnap(false);
+  }
+
+  function handleManualSave() {
+    saveSnapshot(saveLabel.trim(), false);
+    setSaveLabel('');
+    setShowSaveForm(false);
+    setShowHistory(true);
+  }
+
+  function restoreSnapshot(snap: Snapshot) {
+    const ydoc = ydocRef.current;
+    if (!ydoc) return;
+    const yText = ydoc.getText('monaco');
+    ydoc.transact(() => {
+      yText.delete(0, yText.length);
+      yText.insert(0, snap.content);
+      ydoc.getMap<string>('meta').set('language', snap.language);
+    });
+    setPreviewId(null);
+    setShowHistory(false);
+  }
+
+  // ── Auto-save every 5 min if content changed ──────────────────────────────
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      const content = editorRef.current?.getValue() ?? '';
+      if (content && content !== lastAutoContentRef.current) {
+        saveSnapshot('', true);
+      }
+    }, AUTO_SAVE_INTERVAL);
+    return () => clearInterval(id);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Remote cursor management ──────────────────────────────────────────────
 
@@ -342,7 +406,7 @@ export default function Editor({ socket, roomId, username, userColor: _userColor
 
     bindingRef.current = new MonacoBinding(yText, model, new Set([editor]));
 
-    // Per-user undo — only undoes this client's own changes, not teammates'
+    // Per-user undo — Ctrl+Z only undoes this client's own changes
     const undoManager = new Y.UndoManager(yText);
     undoManagerRef.current = undoManager;
     editor.addCommand(_monaco.KeyMod.CtrlCmd | _monaco.KeyCode.KeyZ, () => undoManager.undo());
@@ -373,7 +437,7 @@ export default function Editor({ socket, roomId, username, userColor: _userColor
     meta.observe(syncLanguage);
     metaUnobserveRef.current = () => meta.unobserve(syncLanguage);
 
-    // Broadcast cursor + selection on every cursor/selection change (click, arrow keys, typing)
+    // Broadcast cursor + selection on every move (click, arrow keys, typing)
     let lastEmit = 0;
     editor.onDidChangeCursorSelection((e) => {
       if (isApplyingRemoteRef.current) return;
@@ -386,18 +450,15 @@ export default function Editor({ socket, roomId, username, userColor: _userColor
       const hasSelection = sel.startLineNumber !== sel.endLineNumber || sel.startColumn !== sel.endColumn;
       socket.emit('cursor-move', {
         roomId,
-        line:   pos.lineNumber,
-        column: pos.column,
+        line: pos.lineNumber, column: pos.column,
         selection: hasSelection ? {
-          startLine: sel.startLineNumber,
-          startCol:  sel.startColumn,
-          endLine:   sel.endLineNumber,
-          endCol:    sel.endColumn,
+          startLine: sel.startLineNumber, startCol: sel.startColumn,
+          endLine:   sel.endLineNumber,   endCol:   sel.endColumn,
         } : null,
       });
     });
 
-    // Load existing snapshots for this room
+    // Load existing snapshots
     fetch(`/api/rooms/${roomId}/snapshots`)
       .then(r => r.json())
       .then((data: Snapshot[]) => setSnapshots(data))
@@ -410,35 +471,6 @@ export default function Editor({ socket, roomId, username, userColor: _userColor
     const ydoc = ydocRef.current;
     if (!ydoc) return;
     ydoc.getMap<string>('meta').set('language', newLang);
-  }
-
-  // ── Snapshots ─────────────────────────────────────────────────────────────
-
-  async function handleSaveSnapshot() {
-    const content = editorRef.current?.getValue() ?? '';
-    setSavingSnap(true);
-    try {
-      const res  = await fetch(`/api/rooms/${roomId}/snapshots`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content, language, savedBy: username }),
-      });
-      const snap: Snapshot = await res.json();
-      setSnapshots(prev => [snap, ...prev]);
-    } catch (_) { /* ignore */ }
-    setSavingSnap(false);
-  }
-
-  function restoreSnapshot(snap: Snapshot) {
-    const ydoc = ydocRef.current;
-    if (!ydoc) return;
-    const yText = ydoc.getText('monaco');
-    ydoc.transact(() => {
-      yText.delete(0, yText.length);
-      yText.insert(0, snap.content);
-      ydoc.getMap<string>('meta').set('language', snap.language);
-    });
-    setShowHistory(false);
   }
 
   // ── Run handler ───────────────────────────────────────────────────────────
@@ -465,10 +497,23 @@ export default function Editor({ socket, roomId, username, userColor: _userColor
     }
   }
 
+  // ── Helpers ───────────────────────────────────────────────────────────────
+
+  function formatTime(ts: number) {
+    return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+
+  function previewLines(content: string, max = 18) {
+    const lines = content.split('\n');
+    const shown = lines.slice(0, max).join('\n');
+    return lines.length > max ? `${shown}\n  …${lines.length - max} more lines` : shown;
+  }
+
   // ── Render ────────────────────────────────────────────────────────────────
 
   return (
     <div className="flex flex-col h-full w-full">
+
       {/* Toolbar */}
       <div className="h-[40px] shrink-0 flex items-center gap-2 px-3 bg-panel-bg border-b border-[#2e2e2e]">
         <select
@@ -486,8 +531,7 @@ export default function Editor({ socket, roomId, username, userColor: _userColor
           disabled={isRunning}
           className="flex items-center gap-1.5 text-[12px] font-medium px-3 py-1 rounded bg-green-800 hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-white transition-colors duration-150"
         >
-          <span>▶</span>
-          <span>Run</span>
+          <span>▶</span><span>Run</span>
         </button>
 
         {outputLines.length > 0 && (
@@ -499,19 +543,19 @@ export default function Editor({ socket, roomId, username, userColor: _userColor
           </button>
         )}
 
-        {/* Snapshot controls */}
         <div className="ml-auto flex items-center gap-1.5">
           <button
-            onClick={handleSaveSnapshot}
-            disabled={savingSnap}
-            title="Save a snapshot of current code"
-            className="text-[11px] text-text-muted hover:text-text-secondary border border-[#2e2e2e] hover:border-[#444] rounded px-2 py-1 transition-colors duration-150 disabled:opacity-40"
+            onClick={() => { setShowSaveForm(v => !v); setShowHistory(false); setPreviewId(null); }}
+            className={`text-[11px] border rounded px-2 py-1 transition-colors duration-150 ${
+              showSaveForm
+                ? 'text-accent border-accent/50 bg-accent/10'
+                : 'text-text-muted hover:text-text-secondary border-[#2e2e2e] hover:border-[#444]'
+            }`}
           >
-            {savingSnap ? 'Saving…' : '📸 Save'}
+            📸 Save
           </button>
           <button
-            onClick={() => setShowHistory(v => !v)}
-            title="View snapshot history"
+            onClick={() => { setShowHistory(v => !v); setShowSaveForm(false); setPreviewId(null); }}
             className={`text-[11px] border rounded px-2 py-1 transition-colors duration-150 ${
               showHistory
                 ? 'text-accent border-accent/50 bg-accent/10'
@@ -523,30 +567,91 @@ export default function Editor({ socket, roomId, username, userColor: _userColor
         </div>
       </div>
 
-      {/* Snapshot history panel */}
+      {/* Save form */}
+      {showSaveForm && (
+        <div className="shrink-0 flex items-center gap-2 px-3 py-2 bg-[#0d1117] border-b border-[#2e2e2e]">
+          <span className="text-text-muted text-[11px] shrink-0">Label:</span>
+          <input
+            type="text"
+            value={saveLabel}
+            onChange={e => setSaveLabel(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') handleManualSave(); if (e.key === 'Escape') { setShowSaveForm(false); setSaveLabel(''); } }}
+            placeholder="e.g. Before the refactor  (optional)"
+            autoFocus
+            maxLength={60}
+            className="flex-1 bg-[#1a1a1a] text-text-primary text-[11px] rounded px-2 py-1 border border-[#2e2e2e] focus:border-accent focus:outline-none placeholder:text-text-muted"
+          />
+          <button
+            onClick={handleManualSave}
+            disabled={savingSnap}
+            className="text-[11px] font-medium text-white bg-accent hover:bg-accent-hover disabled:opacity-50 rounded px-3 py-1 transition-colors duration-150"
+          >
+            {savingSnap ? 'Saving…' : 'Save'}
+          </button>
+          <button
+            onClick={() => { setShowSaveForm(false); setSaveLabel(''); }}
+            className="text-[11px] text-text-muted hover:text-text-secondary transition-colors"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* History panel */}
       {showHistory && (
-        <div className="shrink-0 bg-[#111] border-b border-[#2e2e2e] max-h-[200px] overflow-y-auto">
+        <div className="shrink-0 bg-[#0d1117] border-b border-[#2e2e2e] max-h-[260px] overflow-y-auto">
           {snapshots.length === 0 ? (
             <p className="text-text-muted text-[11px] px-4 py-3">
               No snapshots yet. Click "📸 Save" to capture the current state.
             </p>
           ) : (
-            <div className="divide-y divide-[#1e1e1e]">
+            <div className="divide-y divide-[#1a1a1a]">
               {snapshots.map(snap => (
-                <div key={snap.id} className="flex items-center justify-between px-4 py-2 hover:bg-white/[0.02]">
-                  <div className="min-w-0">
-                    <span className="text-text-secondary text-[11px] font-medium">{snap.savedBy}</span>
-                    <span className="text-text-muted text-[10px] ml-2">{snap.language}</span>
-                    <span className="text-text-muted text-[10px] ml-2">
-                      {new Date(snap.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                <div key={snap.id} className="px-4 py-2.5">
+                  {/* Snapshot header row */}
+                  <div
+                    className="flex items-center justify-between cursor-pointer group"
+                    onClick={() => setPreviewId(previewId === snap.id ? null : snap.id)}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-[10px] shrink-0" title={snap.isAuto ? 'Auto-save' : 'Manual save'}>
+                        {snap.isAuto ? '🕐' : '📸'}
+                      </span>
+                      <span className={`text-[11px] font-medium truncate ${snap.isAuto ? 'text-text-muted italic' : 'text-text-secondary'}`}>
+                        {snap.label || (snap.isAuto ? 'Auto save' : 'Snapshot')}
+                      </span>
+                      <span className="text-text-muted text-[10px] shrink-0">· {snap.savedBy} · {snap.language} · {formatTime(snap.savedAt)}</span>
+                    </div>
+                    <span className="text-text-muted text-[10px] ml-2 shrink-0 group-hover:text-text-secondary transition-colors">
+                      {previewId === snap.id ? '▲' : '▼'}
                     </span>
                   </div>
-                  <button
-                    onClick={() => restoreSnapshot(snap)}
-                    className="ml-3 shrink-0 text-[10px] text-accent hover:text-accent-hover border border-accent/30 hover:border-accent/60 rounded px-2 py-0.5 transition-colors duration-150"
-                  >
-                    Restore
-                  </button>
+
+                  {/* Preview + restore — expands on click */}
+                  {previewId === snap.id && (
+                    <div className="mt-2">
+                      <pre className="bg-[#0a0a0a] border border-[#1e1e1e] rounded p-3 text-[11px] font-mono text-green-300/80 overflow-x-auto max-h-[140px] overflow-y-auto whitespace-pre leading-relaxed">
+                        {previewLines(snap.content)}
+                      </pre>
+                      <div className="flex items-center gap-2 mt-2">
+                        <button
+                          onClick={() => restoreSnapshot(snap)}
+                          className="text-[11px] font-medium text-white bg-accent hover:bg-accent-hover rounded px-3 py-1 transition-colors duration-150"
+                        >
+                          Restore this version
+                        </button>
+                        <button
+                          onClick={() => setPreviewId(null)}
+                          className="text-[11px] text-text-muted hover:text-text-secondary transition-colors"
+                        >
+                          Cancel
+                        </button>
+                        <span className="text-[10px] text-text-muted ml-auto">
+                          This replaces code for everyone in the room
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -597,14 +702,10 @@ export default function Editor({ socket, roomId, username, userColor: _userColor
               <div className="text-text-muted animate-pulse">Sending to execution server…</div>
             )}
             {outputLines.map((line, i) => (
-              <div
-                key={i}
-                className={
-                  line.kind === 'error' ? 'text-red-400' :
-                  line.kind === 'warn'  ? 'text-yellow-400' :
-                  'text-green-300'
-                }
-              >
+              <div key={i} className={
+                line.kind === 'error' ? 'text-red-400' :
+                line.kind === 'warn'  ? 'text-yellow-400' : 'text-green-300'
+              }>
                 {line.text}
               </div>
             ))}

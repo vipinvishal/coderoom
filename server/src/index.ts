@@ -218,6 +218,41 @@ app.post('/api/rooms/:roomId/snapshots', async (req, res) => {
   res.json(toSnap(data));
 });
 
+// ─── GitHub OAuth ─────────────────────────────────────────────────────────────
+
+app.get('/auth/github', (req, res) => {
+  const state = (req.query.room as string) ?? '';
+  const appUrl = process.env.APP_URL || 'http://localhost:5173';
+  const params = new URLSearchParams({
+    client_id:    process.env.GITHUB_CLIENT_ID!,
+    scope:        'repo',
+    state,
+    redirect_uri: `${appUrl}/auth/github/callback`,
+  });
+  res.redirect(`https://github.com/login/oauth/authorize?${params}`);
+});
+
+app.get('/auth/github/callback', async (req, res) => {
+  const { code, state } = req.query as { code: string; state: string };
+  try {
+    const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
+      method:  'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body:    JSON.stringify({
+        client_id:     process.env.GITHUB_CLIENT_ID,
+        client_secret: process.env.GITHUB_CLIENT_SECRET,
+        code,
+      }),
+    });
+    const { access_token } = await tokenRes.json() as { access_token: string };
+    const room = state ? `?room=${encodeURIComponent(state)}` : '';
+    // Token in URL hash — never logged by the server, never sent in future requests
+    res.redirect(`/app${room}#github_token=${access_token}`);
+  } catch {
+    res.redirect('/app?github_error=1');
+  }
+});
+
 // ─── Health Check ─────────────────────────────────────────────────────────────
 
 app.get('/health', (_req, res) => {

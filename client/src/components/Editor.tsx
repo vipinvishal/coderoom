@@ -123,6 +123,16 @@ function defineCollabTheme(monaco: typeof import('monaco-editor')) {
   });
 }
 
+// ── Gist helpers ──────────────────────────────────────────────────────────────
+
+const LANG_EXT: Record<string, string> = {
+  python: 'py', javascript: 'js', typescript: 'ts', go: 'go',
+  ruby: 'rb', php: 'php', shell: 'sh', swift: 'swift',
+  java: 'java', cpp: 'cpp', c: 'c', rust: 'rs',
+  kotlin: 'kt', csharp: 'cs', html: 'html', css: 'css',
+  json: 'json', markdown: 'md',
+};
+
 // ── Code execution ────────────────────────────────────────────────────────────
 
 interface OutputLine { text: string; kind: 'log' | 'error' | 'warn' }
@@ -193,6 +203,22 @@ export default function Editor({ socket, roomId, username, userColor: _userColor
   const [savingSnap,   setSavingSnap]   = useState(false);
   const [previewId,    setPreviewId]    = useState<string | null>(null);
 
+  // ── GitHub push state ────────────────────────────────────────────────────
+  const GH_LS_KEY = 'coderoom_github_token';
+  const [ghToken,         setGhToken]         = useState(() => localStorage.getItem('coderoom_github_token') ?? '');
+  const [showGhPanel,     setShowGhPanel]     = useState(false);
+  const [ghRepos,         setGhRepos]         = useState<{ full_name: string; default_branch: string }[]>([]);
+  const [ghReposLoading,  setGhReposLoading]  = useState(false);
+  const [ghRepo,          setGhRepo]          = useState('');
+  const [ghBranches,      setGhBranches]      = useState<string[]>([]);
+  const [ghBranchLoading, setGhBranchLoading] = useState(false);
+  const [ghBranch,        setGhBranch]        = useState('');
+  const [ghFilePath,      setGhFilePath]      = useState(`coderoom.${LANG_EXT[initialLanguage] ?? 'txt'}`);
+  const [ghCommitMsg,     setGhCommitMsg]     = useState('Update from CodeRoom');
+  const [ghPushing,       setGhPushing]       = useState(false);
+  const [ghPushUrl,       setGhPushUrl]       = useState<string | null>(null);
+  const [ghError,         setGhError]         = useState<string | null>(null);
+
   // keep languageRef in sync with state
   useEffect(() => { languageRef.current = language; }, [language]);
 
@@ -237,6 +263,113 @@ export default function Editor({ socket, roomId, username, userColor: _userColor
     });
     setPreviewId(null);
     setShowHistory(false);
+  }
+
+  // ── GitHub OAuth push ────────────────────────────────────────────────────
+
+  // Detect token from URL hash after OAuth redirect (runs once on mount)
+  useEffect(() => {
+    const match = window.location.hash.match(/github_token=([^&]+)/);
+    if (match) {
+      const t = decodeURIComponent(match[1]);
+      localStorage.setItem('coderoom_github_token', t);
+      setGhToken(t);
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      setShowGhPanel(true);
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Keep filePath in sync with language
+  useEffect(() => {
+    setGhFilePath(`coderoom.${LANG_EXT[language] ?? 'txt'}`);
+  }, [language]);
+
+  // Load repos when panel opens for the first time
+  useEffect(() => {
+    if (!showGhPanel || !ghToken || ghRepos.length > 0) return;
+    void ghLoadRepos(ghToken);
+  }, [showGhPanel, ghToken]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Load branches when selected repo changes
+  useEffect(() => {
+    if (!ghRepo || !ghToken) return;
+    setGhBranchLoading(true);
+    setGhBranches([]);
+    fetch(`https://api.github.com/repos/${ghRepo}/branches?per_page=100`, {
+      headers: { Authorization: `Bearer ${ghToken}`, Accept: 'application/vnd.github+json' },
+    })
+      .then(r => r.json())
+      .then((data: { name: string }[]) => {
+        const names = data.map(b => b.name);
+        setGhBranches(names);
+        const repo = ghRepos.find(r => r.full_name === ghRepo);
+        setGhBranch(repo?.default_branch ?? names[0] ?? 'main');
+      })
+      .catch(() => {})
+      .finally(() => setGhBranchLoading(false));
+  }, [ghRepo]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function ghLoadRepos(token: string) {
+    setGhReposLoading(true);
+    setGhError(null);
+    try {
+      const res = await fetch(
+        'https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator',
+        { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' } },
+      );
+      if (res.status === 401) { ghDisconnect(); return; }
+      if (!res.ok) { setGhError(`GitHub error: ${res.status}`); return; }
+      const data = await res.json() as { full_name: string; default_branch: string }[];
+      setGhRepos(data);
+      if (data.length > 0) { setGhRepo(data[0].full_name); setGhBranch(data[0].default_branch); }
+    } catch { setGhError('Could not reach GitHub API.'); }
+    finally { setGhReposLoading(false); }
+  }
+
+  function ghConnect() {
+    window.location.href = `/auth/github?room=${encodeURIComponent(roomId)}`;
+  }
+
+  function ghDisconnect() {
+    localStorage.removeItem(GH_LS_KEY);
+    setGhToken(''); setGhRepos([]); setGhRepo('');
+    setGhBranches([]); setGhBranch('');
+    setGhPushUrl(null); setGhError(null);
+  }
+
+  async function ghPush() {
+    const code = editorRef.current?.getValue() ?? '';
+    if (!code.trim() || !ghRepo || !ghBranch) return;
+    setGhPushing(true); setGhPushUrl(null); setGhError(null);
+    const head = { Authorization: `Bearer ${ghToken}`, Accept: 'application/vnd.github+json' };
+    try {
+      let sha: string | undefined;
+      const getRes = await fetch(
+        `https://api.github.com/repos/${ghRepo}/contents/${ghFilePath}?ref=${ghBranch}`,
+        { headers: head },
+      );
+      if (getRes.ok) sha = (await getRes.json() as { sha: string }).sha;
+
+      const putRes = await fetch(`https://api.github.com/repos/${ghRepo}/contents/${ghFilePath}`, {
+        method: 'PUT',
+        headers: { ...head, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: ghCommitMsg || 'Update from CodeRoom',
+          content: btoa(Array.from(new TextEncoder().encode(code), b => String.fromCharCode(b)).join('')),
+          branch: ghBranch,
+          ...(sha ? { sha } : {}),
+        }),
+      });
+      if (putRes.status === 401) { ghDisconnect(); setGhError('Token expired — reconnect GitHub.'); return; }
+      if (!putRes.ok) {
+        const err = await putRes.json() as { message: string };
+        setGhError(err.message ?? `GitHub error: ${putRes.status}`); return;
+      }
+      const result = await putRes.json() as { content: { html_url: string } };
+      setGhPushUrl(result.content.html_url);
+      navigator.clipboard.writeText(result.content.html_url).catch(() => {});
+    } catch { setGhError('Network error — could not reach GitHub.'); }
+    finally { setGhPushing(false); }
   }
 
   // ── Auto-save every 5 min if content changed ──────────────────────────────
@@ -537,7 +670,7 @@ export default function Editor({ socket, roomId, username, userColor: _userColor
         {outputLines.length > 0 && (
           <button
             onClick={() => setOutputLines([])}
-            className="text-[11px] text-text-muted hover:text-text-secondary transition-colors duration-150"
+            className="text-xs text-[#999] hover:text-text-primary transition-colors duration-150"
           >
             Clear output
           </button>
@@ -546,23 +679,33 @@ export default function Editor({ socket, roomId, username, userColor: _userColor
         <div className="ml-auto flex items-center gap-1.5">
           <button
             onClick={() => { setShowSaveForm(v => !v); setShowHistory(false); setPreviewId(null); }}
-            className={`text-[11px] border rounded px-2 py-1 transition-colors duration-150 ${
+            className={`text-xs border rounded px-2.5 py-1 transition-colors duration-150 ${
               showSaveForm
                 ? 'text-accent border-accent/50 bg-accent/10'
-                : 'text-text-muted hover:text-text-secondary border-[#2e2e2e] hover:border-[#444]'
+                : 'text-[#bbb] hover:text-text-primary border-[#3a3a3a] hover:border-[#555] bg-[#1f1f1f] hover:bg-[#252525]'
             }`}
           >
             📸 Save
           </button>
           <button
-            onClick={() => { setShowHistory(v => !v); setShowSaveForm(false); setPreviewId(null); }}
-            className={`text-[11px] border rounded px-2 py-1 transition-colors duration-150 ${
+            onClick={() => { setShowHistory(v => !v); setShowSaveForm(false); setPreviewId(null); setShowGhPanel(false); }}
+            className={`text-xs border rounded px-2.5 py-1 transition-colors duration-150 ${
               showHistory
                 ? 'text-accent border-accent/50 bg-accent/10'
-                : 'text-text-muted hover:text-text-secondary border-[#2e2e2e] hover:border-[#444]'
+                : 'text-[#bbb] hover:text-text-primary border-[#3a3a3a] hover:border-[#555] bg-[#1f1f1f] hover:bg-[#252525]'
             }`}
           >
             🕐 History{snapshots.length > 0 ? ` (${snapshots.length})` : ''}
+          </button>
+          <button
+            onClick={() => { setShowGhPanel(v => !v); setShowSaveForm(false); setShowHistory(false); setPreviewId(null); setGhPushUrl(null); setGhError(null); }}
+            className={`text-xs border rounded px-2.5 py-1 transition-colors duration-150 ${
+              showGhPanel
+                ? 'text-accent border-accent/50 bg-accent/10'
+                : `text-[#bbb] hover:text-text-primary border-[#3a3a3a] hover:border-[#555] bg-[#1f1f1f] hover:bg-[#252525] ${ghToken ? '' : 'border-dashed'}`
+            }`}
+          >
+            🐙 {ghToken ? 'GitHub' : 'Connect GitHub'}
           </button>
         </div>
       </div>
@@ -594,6 +737,105 @@ export default function Editor({ socket, roomId, username, userColor: _userColor
           >
             ✕
           </button>
+        </div>
+      )}
+
+      {/* GitHub push panel */}
+      {showGhPanel && (
+        <div className="shrink-0 flex flex-col gap-2 px-3 py-2.5 bg-[#0d1117] border-b border-[#2e2e2e]">
+
+          {/* Not connected */}
+          {!ghToken && (
+            <div className="flex items-center gap-3">
+              <span className="text-[11px] text-text-muted">Connect your GitHub account to push code to a real repository.</span>
+              <button
+                onClick={ghConnect}
+                className="text-[11px] font-medium text-white bg-[#238636] hover:bg-[#2ea043] rounded px-3 py-1 transition-colors duration-150 shrink-0"
+              >
+                Connect with GitHub ↗
+              </button>
+              <button onClick={() => setShowGhPanel(false)} className="text-[11px] text-text-muted hover:text-text-secondary ml-auto">✕</button>
+            </div>
+          )}
+
+          {/* Connected — show form */}
+          {ghToken && (
+            <>
+              {/* Row 1: repo + branch */}
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-text-muted shrink-0 w-10">Repo</span>
+                {ghReposLoading
+                  ? <span className="text-[11px] text-text-muted flex-1">Loading repositories…</span>
+                  : (
+                    <select
+                      value={ghRepo}
+                      onChange={e => setGhRepo(e.target.value)}
+                      className="flex-1 bg-[#1a1a1a] text-text-primary text-[11px] rounded px-2 py-1 border border-[#2e2e2e] focus:border-accent focus:outline-none"
+                    >
+                      {ghRepos.map(r => <option key={r.full_name} value={r.full_name}>{r.full_name}</option>)}
+                    </select>
+                  )
+                }
+                <span className="text-[11px] text-text-muted shrink-0">Branch</span>
+                {ghBranchLoading
+                  ? <span className="text-[11px] text-text-muted w-28">Loading…</span>
+                  : (
+                    <select
+                      value={ghBranch}
+                      onChange={e => setGhBranch(e.target.value)}
+                      className="w-28 bg-[#1a1a1a] text-text-primary text-[11px] rounded px-2 py-1 border border-[#2e2e2e] focus:border-accent focus:outline-none"
+                    >
+                      {ghBranches.map(b => <option key={b} value={b}>{b}</option>)}
+                    </select>
+                  )
+                }
+                <button onClick={() => setShowGhPanel(false)} className="text-[11px] text-text-muted hover:text-text-secondary shrink-0">✕</button>
+              </div>
+
+              {/* Row 2: path + commit message + push */}
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-text-muted shrink-0 w-10">Path</span>
+                <input
+                  value={ghFilePath}
+                  onChange={e => setGhFilePath(e.target.value)}
+                  className="w-36 bg-[#1a1a1a] text-text-primary text-[11px] font-mono rounded px-2 py-1 border border-[#2e2e2e] focus:border-accent focus:outline-none"
+                />
+                <span className="text-[11px] text-text-muted shrink-0">Commit</span>
+                <input
+                  value={ghCommitMsg}
+                  onChange={e => setGhCommitMsg(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') void ghPush(); }}
+                  placeholder="Update from CodeRoom"
+                  className="flex-1 bg-[#1a1a1a] text-text-primary text-[11px] rounded px-2 py-1 border border-[#2e2e2e] focus:border-accent focus:outline-none placeholder:text-text-muted"
+                />
+                <button
+                  onClick={() => void ghPush()}
+                  disabled={ghPushing || !ghRepo || !ghBranch}
+                  className="text-[11px] font-medium text-white bg-accent hover:bg-accent-hover disabled:opacity-50 rounded px-3 py-1 transition-colors duration-150 shrink-0"
+                >
+                  {ghPushing ? 'Pushing…' : '⬆ Push'}
+                </button>
+                <button onClick={ghDisconnect} className="text-[11px] text-text-muted hover:text-red-400 transition-colors shrink-0">Disconnect</button>
+              </div>
+
+              {/* Success */}
+              {ghPushUrl && (
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-green-400 shrink-0">✓ Pushed! URL copied —</span>
+                  <a href={ghPushUrl} target="_blank" rel="noreferrer" className="flex-1 font-mono text-[11px] text-accent hover:underline truncate">{ghPushUrl}</a>
+                  <button onClick={() => setGhPushUrl(null)} className="text-[11px] text-text-muted hover:text-text-secondary">✕</button>
+                </div>
+              )}
+
+              {/* Error */}
+              {ghError && (
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-red-400">{ghError}</span>
+                  <button onClick={() => setGhError(null)} className="text-[11px] text-text-muted hover:text-text-secondary ml-auto">✕</button>
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
 

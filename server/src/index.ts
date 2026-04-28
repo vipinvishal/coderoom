@@ -8,8 +8,14 @@ import path from 'path';
 import { exec } from 'child_process';
 import { writeFile, mkdtemp, rm } from 'fs/promises';
 import { tmpdir } from 'os';
+import { createClient } from '@supabase/supabase-js';
 
 dotenv.config();
+
+const supabase = createClient(
+  process.env.SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_ROLE_KEY!,
+);
 
 const app = express();
 const httpServer = createServer(app);
@@ -28,20 +34,9 @@ interface RoomUser {
   color: string;
 }
 
-interface Snapshot {
-  id: string;
-  content: string;
-  language: string;
-  savedBy: string;
-  savedAt: number;
-  label: string;    // user-provided name; empty string for auto-saves
-  isAuto: boolean;  // true = auto-save, false = manual save
-}
-
 interface RoomState {
   users: Map<string, RoomUser>;
   ydoc: Y.Doc;
-  snapshots: Snapshot[];
 }
 
 // ─── State ────────────────────────────────────────────────────────────────────
@@ -66,7 +61,6 @@ function getOrCreateRoom(roomId: string): RoomState {
     rooms.set(roomId, {
       users: new Map(),
       ydoc: new Y.Doc(),
-      snapshots: [],
     });
   }
   return rooms.get(roomId)!;
@@ -180,25 +174,48 @@ io.on('connection', (socket) => {
 
 // ─── Snapshots ────────────────────────────────────────────────────────────────
 
-app.get('/api/rooms/:roomId/snapshots', (req, res) => {
-  const room = rooms.get(req.params.roomId);
-  res.json(room ? room.snapshots : []);
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function toSnap(row: any) {
+  return {
+    id:        row.id,
+    content:   row.content,
+    language:  row.language,
+    savedBy:   row.saved_by,
+    savedAt:   row.saved_at,
+    label:     row.label,
+    isAuto:    row.is_auto,
+  };
+}
+
+app.get('/api/rooms/:roomId/snapshots', async (req, res) => {
+  const { data, error } = await supabase
+    .from('snapshots')
+    .select('*')
+    .eq('room_id', req.params.roomId)
+    .order('saved_at', { ascending: false })
+    .limit(20);
+  if (error) { res.status(500).json({ error: error.message }); return; }
+  res.json((data ?? []).map(toSnap));
 });
 
-app.post('/api/rooms/:roomId/snapshots', (req, res) => {
-  const room = rooms.get(req.params.roomId);
-  if (!room) { res.status(404).json({ error: 'Room not found' }); return; }
+app.post('/api/rooms/:roomId/snapshots', async (req, res) => {
   const { content, language, savedBy, label = '', isAuto = false } = req.body as {
     content: string; language: string; savedBy: string; label: string; isAuto: boolean;
   };
-  const snap: Snapshot = {
-    id: Math.random().toString(36).substring(2, 8),
-    content, language, savedBy, label, isAuto,
-    savedAt: Date.now(),
-  };
-  room.snapshots.unshift(snap);
-  if (room.snapshots.length > 20) room.snapshots.pop();
-  res.json(snap);
+  const { data, error } = await supabase
+    .from('snapshots')
+    .insert({
+      id:       Math.random().toString(36).substring(2, 8),
+      room_id:  req.params.roomId,
+      content,  language,
+      saved_by: savedBy,
+      saved_at: Date.now(),
+      label,    is_auto: isAuto,
+    })
+    .select()
+    .single();
+  if (error) { res.status(500).json({ error: error.message }); return; }
+  res.json(toSnap(data));
 });
 
 // ─── Health Check ─────────────────────────────────────────────────────────────

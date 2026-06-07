@@ -67,7 +67,7 @@ export default function Auth() {
   }
 
   return (
-    <div className="min-h-screen bg-[#020817] flex flex-col items-center justify-center px-4 relative overflow-hidden">
+    <div className="grain min-h-screen bg-[#020817] flex flex-col items-center justify-center px-4 relative overflow-hidden">
       <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.025)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.025)_1px,transparent_1px)] bg-[size:64px_64px]" />
       <div className="absolute top-1/4 -left-40 w-80 h-80 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute bottom-1/4 -right-40 w-80 h-80 bg-violet-600/10 rounded-full blur-3xl pointer-events-none" />
@@ -104,7 +104,7 @@ export default function Auth() {
           </div>
 
           <div className="mb-6">
-            <h1 className="text-white text-lg font-bold leading-tight">
+            <h1 className="font-display text-white text-xl font-bold tracking-tight leading-tight">
               {mode === 'signin' ? 'Welcome back' : 'Create your account'}
             </h1>
             <p className="text-white/40 text-xs mt-1">
@@ -129,7 +129,7 @@ export default function Auth() {
           <form onSubmit={handleSubmit} className="space-y-4">
             {mode === 'signup' && (
               <div>
-                <label className="text-white/50 text-xs block mb-1.5">Display name</label>
+                <label className="font-mono text-white/45 text-[11px] tracking-tight block mb-1.5">display_name</label>
                 <div className="relative">
                   <User size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/25" />
                   <input
@@ -146,7 +146,7 @@ export default function Auth() {
             )}
 
             <div>
-              <label className="text-white/50 text-xs block mb-1.5">Email</label>
+              <label className="font-mono text-white/45 text-[11px] tracking-tight block mb-1.5">email</label>
               <div className="relative">
                 <Mail size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/25" />
                 <input
@@ -164,7 +164,7 @@ export default function Auth() {
 
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="text-white/50 text-xs">Password</label>
+                <label className="font-mono text-white/45 text-[11px] tracking-tight">password</label>
                 {mode === 'signin' && (
                   <button
                     type="button"

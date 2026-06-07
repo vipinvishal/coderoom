@@ -159,7 +159,7 @@ export default function App() {
   // ── Join Screen ──────────────────────────────────────────────────────────────
   if (!joined) {
     return (
-      <div className="h-full flex items-center justify-center bg-editor-bg">
+      <div className="grain h-full flex items-center justify-center bg-editor-bg">
         <div className="w-full max-w-sm mx-4">
           {/* Card */}
           <div className="bg-panel-bg border border-[#2e2e2e] rounded-xl p-8 shadow-2xl shadow-black/60">
@@ -199,8 +199,8 @@ export default function App() {
             <form onSubmit={handleJoin} className="space-y-4">
               {/* Username */}
               <div>
-                <label className="text-text-secondary text-xs block mb-1.5">
-                  Your name
+                <label className="font-mono text-text-secondary text-[11px] tracking-tight block mb-1.5">
+                  your_name
                 </label>
                 <input
                   type="text"
@@ -215,8 +215,8 @@ export default function App() {
 
               {/* Room ID */}
               <div>
-                <label className="text-text-secondary text-xs block mb-1.5">
-                  Room ID
+                <label className="font-mono text-text-secondary text-[11px] tracking-tight block mb-1.5">
+                  room_id
                 </label>
                 <input
                   type="text"
@@ -237,8 +237,8 @@ export default function App() {
 
               {/* Language */}
               <div>
-                <label className="text-text-secondary text-xs block mb-1.5">
-                  Language
+                <label className="font-mono text-text-secondary text-[11px] tracking-tight block mb-1.5">
+                  language
                 </label>
                 <select
                   value={initialLanguage}

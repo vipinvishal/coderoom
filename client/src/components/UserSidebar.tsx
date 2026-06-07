@@ -98,8 +98,9 @@ export default function UserSidebar({ users, currentUserId, onCopyLink, copied, 
     <div className="w-[200px] shrink-0 bg-panel-bg border-r border-[#2e2e2e] flex flex-col overflow-hidden">
       {/* Header */}
       <div className="px-3 pt-3 pb-2 border-b border-[#2e2e2e]">
-        <h2 className="text-text-muted text-[10px] font-semibold uppercase tracking-widest">
-          Online · {users.length}
+        <h2 className="font-mono text-text-muted text-[10px] font-medium tracking-tight flex items-center gap-1.5">
+          <span className="inline-block w-1.5 h-1.5 rounded-full bg-green-500" />
+          online · {users.length}
         </h2>
       </div>
 

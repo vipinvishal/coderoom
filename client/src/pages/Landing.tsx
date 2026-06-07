@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { motion, useInView } from 'framer-motion';
 import {
   Users, Zap, GitBranch, Link2, Activity, Code2,
-  ChevronRight, Check, ArrowRight, Menu, X,
+  ChevronRight, ArrowRight, Menu, X,
 } from 'lucide-react';
 import Logo from '../components/Logo';
 
@@ -148,7 +148,6 @@ function Navbar() {
   const navLinks = [
     { label: 'Features', href: '#features' },
     { label: 'How it works', href: '#how-it-works' },
-    { label: 'Pricing', href: '#pricing' },
   ];
 
   const scrollTo = (href: string) => {
@@ -238,18 +237,18 @@ function Hero() {
           <motion.div variants={stagger(0.12)} initial="hidden" animate="show" className="space-y-8">
             {/* Badge */}
             <motion.div variants={fadeUp}>
-              <span className="inline-flex items-center gap-2 text-xs font-medium text-blue-400 bg-blue-500/10 border border-blue-500/20 px-3 py-1.5 rounded-full">
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse" />
-                Real-time · 19 Languages · Zero Setup
+              <span className="inline-flex items-center gap-2 font-mono text-[11px] tracking-tight text-blue-300 bg-blue-500/10 border border-blue-500/20 px-3 py-1.5 rounded-full">
+                <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse shadow-[0_0_8px_rgba(74,222,128,0.8)]" />
+                real-time · 19 languages · zero setup
               </span>
             </motion.div>
 
             {/* Headline */}
-            <motion.div variants={fadeUp} className="space-y-2">
-              <h1 className="text-5xl lg:text-7xl font-black leading-[1.05] tracking-tight text-white">
+            <motion.div variants={fadeUp} className="space-y-1">
+              <h1 className="font-display text-5xl lg:text-7xl font-extrabold leading-[1.02] tracking-tighter text-white">
                 Code Together,
               </h1>
-              <h1 className="text-5xl lg:text-7xl font-black leading-[1.05] tracking-tight">
+              <h1 className="font-display text-5xl lg:text-7xl font-extrabold leading-[1.02] tracking-tighter">
                 <span className="bg-gradient-to-r from-blue-400 via-violet-400 to-pink-400 bg-clip-text text-transparent">
                   Ship Faster.
                 </span>
@@ -354,10 +353,10 @@ function Features() {
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_60%_40%_at_50%_50%,rgba(59,130,246,0.05),transparent)]" />
       <div className="max-w-7xl mx-auto px-6 relative">
         <FadeSection className="text-center mb-16">
-          <span className="text-xs font-semibold text-blue-400 uppercase tracking-[0.2em] mb-4 block">
+          <span className="text-sm font-bold uppercase tracking-[0.2em] text-blue-400 mb-4 block">
             Why CodeRoom
           </span>
-          <h2 className="text-4xl lg:text-5xl font-bold text-white mb-4">
+          <h2 className="font-display text-4xl lg:text-5xl font-bold tracking-tight text-white mb-4">
             Everything your team needs,{' '}
             <span className="text-white/40">nothing it doesn't</span>
           </h2>
@@ -369,15 +368,15 @@ function Features() {
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
           {FEATURES.map((f, i) => (
             <FadeSection key={f.title} delay={i * 0.07}>
-              <div className="group relative h-full rounded-2xl border border-white/[0.07] bg-white/[0.03] hover:bg-white/[0.06] p-6 transition-all duration-300 hover:border-white/[0.15] cursor-default overflow-hidden">
-                {/* Hover glow */}
-                <div className="absolute -inset-px rounded-2xl bg-gradient-to-br opacity-0 group-hover:opacity-[0.07] transition-opacity duration-300 pointer-events-none" />
+              <div className="group relative h-full rounded-2xl border border-white/[0.07] bg-white/[0.03] hover:bg-white/[0.06] p-6 transition-all duration-300 hover:border-white/[0.15] hover:-translate-y-0.5 cursor-default overflow-hidden">
+                {/* Hover glow — tinted to the card's gradient */}
+                <div className={`absolute -inset-px rounded-2xl bg-gradient-to-br ${f.gradient} opacity-0 group-hover:opacity-[0.10] blur-xl transition-opacity duration-300 pointer-events-none`} />
                 {/* Icon */}
-                <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${f.gradient} flex items-center justify-center mb-5 shadow-lg`}>
+                <div className={`relative w-10 h-10 rounded-xl bg-gradient-to-br ${f.gradient} flex items-center justify-center mb-5 shadow-lg transition-transform duration-300 group-hover:scale-105`}>
                   <f.icon size={18} className="text-white" />
                 </div>
-                <h3 className="text-base font-semibold text-white mb-2">{f.title}</h3>
-                <p className="text-sm text-white/45 leading-relaxed">{f.desc}</p>
+                <h3 className="relative text-base font-semibold text-white mb-2">{f.title}</h3>
+                <p className="relative text-sm text-white/45 leading-relaxed">{f.desc}</p>
               </div>
             </FadeSection>
           ))}
@@ -421,10 +420,10 @@ function HowItWorks() {
     <section id="how-it-works" className="py-28">
       <div className="max-w-7xl mx-auto px-6">
         <FadeSection className="text-center mb-16">
-          <span className="text-xs font-semibold text-violet-400 uppercase tracking-[0.2em] mb-4 block">
-            How it works
+          <span className="text-sm font-bold uppercase tracking-[0.2em] text-violet-400 mb-4 block">
+            How It Works
           </span>
-          <h2 className="text-4xl lg:text-5xl font-bold text-white mb-4">
+          <h2 className="font-display text-4xl lg:text-5xl font-bold tracking-tight text-white mb-4">
             Up and running in{' '}
             <span className="bg-gradient-to-r from-violet-400 to-pink-400 bg-clip-text text-transparent">
               60 seconds
@@ -454,136 +453,6 @@ function HowItWorks() {
   );
 }
 
-// ── Pricing ───────────────────────────────────────────────────────────────────
-
-const PLANS = [
-  {
-    name: 'Free',
-    price: '₹0',
-    period: 'forever',
-    desc: 'Perfect for solo developers and quick pair sessions.',
-    highlight: false,
-    features: [
-      '1 active room',
-      'Up to 5 members per room',
-      'All 19 languages',
-      'In-browser code execution',
-      'Live cursor tracking',
-      'Community support',
-    ],
-    cta: 'Start for Free',
-    ctaStyle: 'border border-white/10 hover:border-white/20 text-white hover:bg-white/5',
-  },
-  {
-    name: 'Basic',
-    price: '₹99',
-    period: 'per month',
-    desc: 'For small teams shipping features together.',
-    highlight: true,
-    badge: 'Most Popular',
-    features: [
-      '5 active rooms',
-      'Up to 10 members per room',
-      'All 19 languages',
-      'In-browser code execution',
-      'Live cursor tracking',
-      'Inactivity presence badges',
-      'Priority support',
-    ],
-    cta: 'Get Basic',
-    ctaStyle: 'bg-blue-600 hover:bg-blue-500 text-white hover:shadow-[0_0_24px_rgba(59,130,246,0.5)]',
-  },
-  {
-    name: 'Premium',
-    price: '₹299',
-    period: 'per month',
-    desc: 'Unlimited everything for serious engineering teams.',
-    highlight: false,
-    features: [
-      'Unlimited rooms',
-      'Unlimited members per room',
-      'All 19 languages',
-      'In-browser code execution',
-      'Live cursor tracking',
-      'Inactivity presence badges',
-      'Dedicated support',
-      'Early access to new features',
-    ],
-    cta: 'Get Premium',
-    ctaStyle: 'border border-violet-500/40 hover:border-violet-400/60 text-white hover:bg-violet-500/10',
-  },
-];
-
-function Pricing() {
-  const navigate = useNavigate();
-  return (
-    <section id="pricing" className="py-28 relative">
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_60%_50%_at_50%_50%,rgba(139,92,246,0.06),transparent)]" />
-      <div className="max-w-7xl mx-auto px-6 relative">
-        <FadeSection className="text-center mb-16">
-          <span className="text-xs font-semibold text-pink-400 uppercase tracking-[0.2em] mb-4 block">
-            Pricing
-          </span>
-          <h2 className="text-4xl lg:text-5xl font-bold text-white mb-4">
-            Simple, transparent{' '}
-            <span className="bg-gradient-to-r from-pink-400 to-violet-400 bg-clip-text text-transparent">
-              pricing
-            </span>
-          </h2>
-          <p className="text-white/50 text-lg max-w-2xl mx-auto">
-            Start free, scale when your team grows. No hidden fees, no surprises.
-          </p>
-        </FadeSection>
-
-        <div className="grid lg:grid-cols-3 gap-6 items-stretch">
-          {PLANS.map((plan, i) => (
-            <FadeSection key={plan.name} delay={i * 0.1} className="h-full">
-              <div className={`relative rounded-2xl p-8 h-full flex flex-col transition-all duration-300 ${
-                plan.highlight
-                  ? 'bg-gradient-to-b from-blue-950/60 to-[#0f172a] border border-blue-500/40 shadow-[0_0_60px_rgba(59,130,246,0.15)]'
-                  : 'bg-white/[0.03] border border-white/[0.07] hover:border-white/[0.15]'
-              }`}>
-                {plan.badge && (
-                  <div className="absolute -top-3.5 left-1/2 -translate-x-1/2">
-                    <span className="bg-blue-600 text-white text-xs font-bold px-4 py-1 rounded-full shadow-lg">
-                      {plan.badge}
-                    </span>
-                  </div>
-                )}
-
-                <div className="mb-6">
-                  <div className="text-sm font-semibold text-white/60 mb-2">{plan.name}</div>
-                  <div className="flex items-end gap-1 mb-2">
-                    <span className="text-4xl font-black text-white">{plan.price}</span>
-                    <span className="text-white/40 text-sm mb-1.5">/{plan.period}</span>
-                  </div>
-                  <p className="text-sm text-white/45 leading-relaxed">{plan.desc}</p>
-                </div>
-
-                <button
-                  onClick={() => navigate('/login')}
-                  className={`w-full py-3 rounded-xl font-semibold text-sm transition-all duration-200 mb-8 ${plan.ctaStyle}`}
-                >
-                  {plan.cta}
-                </button>
-
-                <ul className="space-y-3 mt-auto">
-                  {plan.features.map(f => (
-                    <li key={f} className="flex items-center gap-3 text-sm text-white/60">
-                      <Check size={14} className="text-green-400 shrink-0" />
-                      {f}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </FadeSection>
-          ))}
-        </div>
-      </div>
-    </section>
-  );
-}
-
 // ── CTA Banner ────────────────────────────────────────────────────────────────
 
 function CtaBanner() {
@@ -594,7 +463,7 @@ function CtaBanner() {
         <div className="relative rounded-3xl border border-white/10 bg-gradient-to-br from-blue-950/50 via-violet-950/30 to-[#0f172a] p-12 lg:p-20 text-center overflow-hidden">
           <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_80%_at_50%_-20%,rgba(59,130,246,0.15),transparent)]" />
           <div className="relative">
-            <h2 className="text-4xl lg:text-5xl font-black text-white mb-5 leading-tight">
+            <h2 className="font-display text-4xl lg:text-5xl font-extrabold tracking-tight text-white mb-5 leading-tight">
               Your team is waiting.{' '}
               <br className="hidden sm:block" />
               <span className="bg-gradient-to-r from-blue-400 to-violet-400 bg-clip-text text-transparent">
@@ -639,7 +508,7 @@ function Footer() {
           <div>
             <div className="text-xs font-semibold text-white/40 uppercase tracking-widest mb-4">Product</div>
             <ul className="space-y-3 text-sm text-white/45">
-              {['Features', 'Pricing', 'How it works'].map(l => (
+              {['Features', 'How it works'].map(l => (
                 <li key={l}>
                   <button
                     onClick={() => document.getElementById(l.toLowerCase().replace(' ', '-'))?.scrollIntoView({ behavior: 'smooth' })}
@@ -678,13 +547,12 @@ function Footer() {
 
 export default function Landing() {
   return (
-    <div className="min-h-screen bg-[#020817] text-white font-sans antialiased">
+    <div className="grain min-h-screen bg-[#020817] text-white font-sans antialiased selection:bg-blue-500/30">
       <Navbar />
       <main>
         <Hero />
         <Features />
         <HowItWorks />
-        <Pricing />
         <CtaBanner />
       </main>
       <Footer />

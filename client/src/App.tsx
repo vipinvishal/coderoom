@@ -297,13 +297,13 @@ export default function App() {
           )}
           <button
             onClick={handleCopyLink}
-            className="text-xs text-text-secondary hover:text-text-primary bg-[#242424] hover:bg-[#2e2e2e] border border-[#2e2e2e] px-3 py-1 rounded-md transition-colors duration-150"
+            className="text-xs text-[#bbb] hover:text-text-primary bg-[#1f1f1f] hover:bg-[#2a2a2a] border border-[#3a3a3a] hover:border-[#555] px-3 py-1 rounded-md transition-colors duration-150"
           >
             {copied ? '✓ Copied!' : 'Copy link'}
           </button>
           <button
             onClick={handleLeave}
-            className="text-xs text-red-400 hover:text-red-300 bg-[#242424] hover:bg-[#2e2e2e] border border-[#3d2020] px-3 py-1 rounded-md transition-colors duration-150"
+            className="text-xs text-red-400 hover:text-red-300 bg-[#1f1f1f] hover:bg-[#2a2020] border border-[#4a2020] hover:border-[#6a2020] px-3 py-1 rounded-md transition-colors duration-150"
           >
             Leave
           </button>
@@ -311,7 +311,7 @@ export default function App() {
             <button
               onClick={handleSignOut}
               title={authUser.email ?? 'Sign out'}
-              className="text-xs text-text-muted hover:text-text-secondary bg-[#242424] hover:bg-[#2e2e2e] border border-[#2e2e2e] px-3 py-1 rounded-md transition-colors duration-150"
+              className="text-xs text-[#bbb] hover:text-text-primary bg-[#1f1f1f] hover:bg-[#2a2a2a] border border-[#3a3a3a] hover:border-[#555] px-3 py-1 rounded-md transition-colors duration-150"
             >
               Sign out
             </button>

@@ -16,45 +16,23 @@ export default function Auth() {
   const [loading, setLoading]         = useState(false);
   const [error, setError]             = useState<string | null>(null);
   const [success, setSuccess]         = useState<string | null>(null);
-  const [showResend, setShowResend]   = useState(false);
-  const [resendLoading, setResendLoading] = useState(false);
 
   function switchMode(m: Mode) {
     setMode(m);
     setError(null);
     setSuccess(null);
-    setShowResend(false);
-  }
-
-  async function handleResend() {
-    setResendLoading(true);
-    const { error } = await supabase.auth.resend({ type: 'signup', email });
-    setResendLoading(false);
-    if (error) {
-      setError(error.message);
-    } else {
-      setShowResend(false);
-      setSuccess('Confirmation email resent — check your inbox (and spam folder).');
-    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setSuccess(null);
-    setShowResend(false);
     setLoading(true);
 
     try {
       if (mode === 'signin') {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) {
-          if (error.message.toLowerCase().includes('email not confirmed')) {
-            setShowResend(true);
-            throw new Error('Your email is not confirmed yet. Check your inbox or resend the confirmation below.');
-          }
-          throw error;
-        }
+        if (error) throw error;
         navigate('/app');
       } else {
         if (!displayName.trim()) throw new Error('Please enter your display name.');
@@ -76,7 +54,7 @@ export default function Auth() {
         const { error: signInErr } = await supabase.auth.signInWithPassword({ email, password });
         if (signInErr) {
           setMode('signin');
-          setSuccess('Account created! Check your email to confirm, then sign in.');
+          setSuccess('Account created! Sign in below.');
         } else {
           navigate('/app');
         }
@@ -143,18 +121,8 @@ export default function Auth() {
           )}
 
           {error && (
-            <div className="mb-5 px-4 py-3 rounded-lg bg-red-500/10 border border-red-500/25 text-red-400 text-xs leading-relaxed space-y-2">
-              <p>{error}</p>
-              {showResend && (
-                <button
-                  type="button"
-                  onClick={handleResend}
-                  disabled={resendLoading}
-                  className="text-blue-400 hover:text-blue-300 font-medium transition-colors disabled:opacity-50"
-                >
-                  {resendLoading ? 'Sending…' : '↻ Resend confirmation email'}
-                </button>
-              )}
+            <div className="mb-5 px-4 py-3 rounded-lg bg-red-500/10 border border-red-500/25 text-red-400 text-xs leading-relaxed">
+              {error}
             </div>
           )}
 
